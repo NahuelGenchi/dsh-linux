@@ -1,5 +1,5 @@
 {
-  "engine": 4,
+  "engine": 5,
   "engineFixes": {
     "feed": "https://github.com/NahuelGenchi/dsh-linux/releases/download/engine/",
     "publicKey": "MCowBQYDK2VwAyEApRrvjatYdr73Fn9n0Ww/SknDcrSLHjILW8K6cKw/m+U="
@@ -16,6 +16,7 @@
   },
   "hashes": {
     "@deepseek-ai/libreoffice-kit-wasm@0.1.5": "sha512-V+pu5xJsKhVD4AU1xbFlMWY91svK9ZIC2JsNOph9kWp/arF/KQcuytt76bcbozJqPbE8o0n04lyh0m3QW5RYSA==",
+    "@deepseek-ai/libreoffice-kit-wasm@0.2.3": "sha512-g81zHATxolq/HKRglfrSO2gQgj4RZ//nJo98BcTIs9l8GPU4STNcWwplx5CE6Iy/20lZFbwT9jvGw1Key9xZmg==",
     "@emnapi/runtime@1.11.3": "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==",
     "@img/sharp-wasm32@0.35.5": "sha512-Ptsga1su4tQx+LLF1ECS9U6nz5kmrXKo6XVbtR48Ke3ZRxxgaWBu7IDtEe1quo8hiupwm6WFqxVlXaSf7IINGQ==",
     "@koromix/koffi-linux-x64@3.1.1": "sha512-pyTcX5fePeYbt7TZAwRby69wdlRx3PT+g15ra5IYdat/Pgh3qAKEYeZ+uu7WpPGOy43p/oSRqqZoa2kORzozlA==",

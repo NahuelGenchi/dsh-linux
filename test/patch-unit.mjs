@@ -8,8 +8,8 @@ const [portDir, scratchDir] = process.argv.slice(2).map((path) => resolve(path))
 rmSync(scratchDir, { recursive: true, force: true });
 mkdirSync(scratchDir, { recursive: true });
 const copy = join(scratchDir, 'patches-test.mjs');
-writeFileSync(copy, `${readFileSync(join(portDir, 'lib', 'patches.mjs'), 'utf8')}\nexport { APP_PATCHES, RUNTIME_PATCHES, OPTIONAL, applyTo };\n`);
-const { APP_PATCHES, RUNTIME_PATCHES, OPTIONAL, applyTo } = await import(pathToFileURL(copy).href);
+writeFileSync(copy, `${readFileSync(join(portDir, 'lib', 'patches.mjs'), 'utf8')}\nexport { APP_PATCHES, RUNTIME_PATCHES, OFFICE_KIT_PATCHES, LEGACY_OFFICE_PATCHES, OPTIONAL, applyTo };\n`);
+const { APP_PATCHES, RUNTIME_PATCHES, OFFICE_KIT_PATCHES, LEGACY_OFFICE_PATCHES, OPTIONAL, applyTo } = await import(pathToFileURL(copy).href);
 const realError = console.error;
 
 let failures = 0;
@@ -95,6 +95,31 @@ for (const master of ['Menu.setApplicationMenu(Menu.buildFromTemplate(process.pl
 }
 const safety = required.filter(({ patch }) => /--disable-sigusr1|token=|linux-updater|unsupported platform/u.test(String(patch[1])));
 check('patches that keep the app safe or updatable stay required', safety.length >= 8, `${safety.length} of them`);
+
+const titlebar = APP_PATCHES['lib/main.js'].filter(([find]) => String(find.source ?? find).includes('titleBarStyle') && String(find.source ?? find).includes('primary'));
+check('one patch handles the main window title bar', titlebar.length === 1);
+for (const sample of [
+  '...process.platform === "win32" && primary ? {\n\t\t\ttitleBarStyle: "hidden",',
+  '...process.platform === "win32" && primary ? {\n\t\t\tbackgroundColor: chromeFallbackFill(),\n\t\t\ttitleBarStyle: "hidden",',
+]) {
+  result = attempt(sample, titlebar);
+  check('the titlebar patch fits old and rc5 code', result.text?.includes('process.platform === "linux") && primary') && result.skipped.length === 0, result.skipped[0] ?? '');
+}
+
+const sandboxRw = APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-sandbox-local/lib/index.js'].filter(([find]) => String(find.source ?? find).includes('readWrite'));
+check('one patch handles sandbox readWrite roots', sandboxRw.length === 1);
+for (const sample of [
+  'const readWrite = ["/dev/null"];\n\tif (policy.mode === "workspace-write") readWrite.push("/tmp", policy.workspaceRoot);',
+  'const readWrite = ["/dev/null"];\n\tif (policy.mode === "workspace-write") readWrite.push("/tmp", ...workspaceWritableRoots(policy));',
+]) {
+  result = attempt(sample, sandboxRw);
+  check('the sandbox readWrite patch fits old and rc5 code', result.text?.includes('writableRoots(policy)') && result.skipped.length === 0, result.skipped[0] ?? '');
+}
+
+const officeKitPatches = Object.values(OFFICE_KIT_PATCHES)[0];
+const officeKitSample = 'if (lstatSync(join(directory, name), { throwIfNoEntry: false }) !== void 0) throw new Error();\nreturn name === "@deepseek-ai/libreoffice-kit-wasm" ? manifest : unpackedPath(manifest);';
+result = attempt(officeKitSample, officeKitPatches);
+check('the dsh-office-kit patches rewrite probe and unpackedPath', result.text?.includes('!= null)') && result.text?.includes('return unpackedPath(manifest);') && !result.text?.includes('? manifest') && result.error === undefined, result.error ?? '');
 
 rmSync(scratchDir, { recursive: true, force: true });
 console.log(failures === 0 ? 'all pass' : `${failures} failed`);

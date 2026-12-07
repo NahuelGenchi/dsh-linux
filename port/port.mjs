@@ -161,39 +161,54 @@ function assertPinned(label, value) {
   if (pinned !== undefined && pinned !== value) throw new Error(`${label} no longer has the hash recorded in pins.json`);
 }
 
-/** Every name the bundled packages list next to a macOS package. Only the signed release can vouch for a twin. */
-function declaredTwins(nodeModules, macName) {
-  const declared = new Set();
-  const consider = (directory) => {
+function forEachPackage(nodeModules, visit) {
+  const check = (directory) => {
     const manifestPath = join(directory, 'package.json');
-    if (!existsSync(manifestPath)) return;
-    const optional = readJson(manifestPath).optionalDependencies ?? {};
-    if (macName in optional) for (const name of Object.keys(optional)) declared.add(name);
+    if (existsSync(manifestPath)) visit(directory, readJson(manifestPath));
   };
   for (const entry of readdirSync(nodeModules)) {
     if (entry.startsWith('.')) continue;
-    if (entry.startsWith('@')) for (const inner of readdirSync(join(nodeModules, entry))) consider(join(nodeModules, entry, inner));
-    else consider(join(nodeModules, entry));
+    if (entry.startsWith('@')) for (const inner of readdirSync(join(nodeModules, entry))) check(join(nodeModules, entry, inner));
+    else check(join(nodeModules, entry));
   }
+}
+
+/** Every name the bundled packages list next to a macOS package. Only the signed release can vouch for a twin. */
+function declaredTwins(nodeModules, macName) {
+  const declared = new Set();
+  forEachPackage(nodeModules, (_directory, manifest) => {
+    const optional = manifest.optionalDependencies ?? {};
+    if (macName in optional) for (const name of Object.keys(optional)) declared.add(name);
+  });
   return declared;
 }
 
 /** Find every macOS-only package in the bundled tree. */
 function darwinPackages(nodeModules) {
   const found = [];
-  const consider = (directory) => {
-    const manifestPath = join(directory, 'package.json');
-    if (!existsSync(manifestPath)) return;
-    const manifest = readJson(manifestPath);
+  forEachPackage(nodeModules, (directory, manifest) => {
     const os = Array.isArray(manifest.os) ? manifest.os : [];
     if (os.length > 0 && os.every((value) => value === 'darwin')) found.push({ directory, name: manifest.name, version: manifest.version });
-  };
-  for (const entry of readdirSync(nodeModules)) {
-    if (entry.startsWith('.')) continue;
-    if (entry.startsWith('@')) for (const inner of readdirSync(join(nodeModules, entry))) consider(join(nodeModules, entry, inner));
-    else consider(join(nodeModules, entry));
-  }
+  });
   return found;
+}
+
+/** True when a macOS-only package is purely optional (no required consumer and no Linux/WASM twin). */
+function isMacOnlyOptional(nodeModules, macName) {
+  let requiredConsumers = 0;
+  let optionalConsumers = 0;
+  let linuxTwinDeclared = false;
+  forEachPackage(nodeModules, (_directory, manifest) => {
+    if (macName in (manifest.dependencies ?? {})) requiredConsumers += 1;
+    const optional = manifest.optionalDependencies ?? {};
+    if (macName in optional) {
+      optionalConsumers += 1;
+      for (const name of Object.keys(optional)) {
+        if (name !== macName && /(?:^|[-/])(?:linux|wasm)/i.test(name)) linuxTwinDeclared = true;
+      }
+    }
+  });
+  return optionalConsumers > 0 && requiredConsumers === 0 && !linuxTwinDeclared;
 }
 
 function officeEngineVersions(nodeModules) {
@@ -202,7 +217,7 @@ function officeEngineVersions(nodeModules) {
   return { native: version('linux-x64-glibc'), wasm: version('wasm') };
 }
 
-/** Resolve the official Linux package that replaces one macOS package. */
+/** Resolve the official Linux package that replaces one macOS package, or null if it is macOS-only optional. */
 async function linuxReplacement(pkg, nodeModules) {
   if (pkg.name.startsWith('@deepseek-ai/libreoffice-kit-')) {
     // Upstream's own rule: Linux uses a native engine when one is published, otherwise WASM.
@@ -221,6 +236,7 @@ async function linuxReplacement(pkg, nodeModules) {
   for (const suffix of [TARGET.npm, `${TARGET.npm}-gnu`, `${TARGET.npm}-glibc`]) {
     if (declared.has(`${base}-${suffix}`) && (installedNative(`${base}-${suffix}`, pkg.version) !== undefined || await npmManifest(`${base}-${suffix}`, pkg.version) !== null)) return { name: `${base}-${suffix}`, version: pkg.version };
   }
+  if (isMacOnlyOptional(nodeModules, pkg.name)) return null;
   throw new Error(`No Linux build is published for ${pkg.name}@${pkg.version}.`);
 }
 
@@ -259,6 +275,23 @@ async function swapNativePackages(appRoot) {
       continue;
     }
     const replacement = await linuxReplacement(pkg, nodeModules);
+    if (replacement === null) {
+      rmSync(pkg.directory, { recursive: true, force: true });
+      const dshManifestPath = join(appRoot, 'dsh', 'package.json');
+      if (existsSync(dshManifestPath)) {
+        const dshManifest = readJson(dshManifestPath);
+        let changed = false;
+        for (const field of ['dependencies', 'optionalDependencies']) {
+          if (dshManifest[field] && pkg.name in dshManifest[field]) {
+            delete dshManifest[field][pkg.name];
+            changed = true;
+          }
+        }
+        if (changed) writeFileSync(dshManifestPath, `${JSON.stringify(dshManifest, null, 2)}\n`);
+      }
+      note(`${pkg.name}@${pkg.version} -> removed (macOS-only optional package)`);
+      continue;
+    }
     await installNpmPackage(replacement.name, replacement.version, join(nodeModules, replacement.name), installedNative(replacement.name, replacement.version));
     rmSync(pkg.directory, { recursive: true, force: true });
     installed.push(replacement);
@@ -329,6 +362,7 @@ function writeRuntimeDescriptor(appRoot) {
   const descriptor = readJson(path);
   descriptor.platform = 'linux';
   descriptor.arch = TARGET.arch;
+  if (Array.isArray(descriptor.sharedPackages)) descriptor.sharedPackages = descriptor.sharedPackages.filter((entry) => existsSync(join(root, entry.path)));
   const files = [];
   const walk = (directory) => {
     for (const name of readdirSync(directory)) {

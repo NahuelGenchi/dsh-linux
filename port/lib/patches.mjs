@@ -19,8 +19,8 @@ const APP_PATCHES = {
     ['if (!["win32", "darwin"].includes(process.platform) || !["x64", "arm64"].includes(process.arch)) throw new Error("desktop policy: unsupported platform");',
       'if (!["win32", "darwin", "linux"].includes(process.platform) || !["x64", "arm64"].includes(process.arch)) throw new Error("desktop policy: unsupported platform");'],
     // Main window: the frameless title bar with the in-page menu, as on Windows.
-    ['...process.platform === "win32" && primary ? {\n\t\t\ttitleBarStyle: "hidden",',
-      `...(${TITLEBAR}) && primary ? {\n\t\t\ttitleBarStyle: "hidden",`, OPTIONAL],
+    [/\.\.\.process\.platform === "win32" && primary \? \{(\s*(?:backgroundColor: [^,]+,\s*)?titleBarStyle: "hidden",)/u,
+      `...(${TITLEBAR}) && primary ? {$1`, OPTIONAL],
     ['\t\twidth: 1280,\n\t\theight: 820,',
       '\t\t...process.platform === "linux" ? { icon: join(process.resourcesPath, "icon.png") } : {},\n\t\twidth: 1280,\n\t\theight: 820,', OPTIONAL],
     ['if (process.platform === "darwin" || process.platform === "win32") {\n\t\tconst sendFullscreen',
@@ -77,7 +77,7 @@ const APP_PATCHES = {
 const ENGINE_REQUEST = ['/^@deepseek-ai\\/libreoffice-kit-(?:darwin|win32|linux)-/u', '/^@deepseek-ai\\/libreoffice-kit-(?:(?:darwin|win32|linux)-|wasm)/u'];
 const ENGINE_TARGET = ['/\\/node_modules\\/@deepseek-ai\\/libreoffice-kit-(?:darwin|win32|linux)-[^/]+\\//u', '/\\/node_modules\\/@deepseek-ai\\/libreoffice-kit-(?:(?:darwin|win32|linux)-[^/]+|wasm)\\//u'];
 for (const file of ['dsh-desktop-host/lib/index.js', 'dsh-desktop-host/lib/cli.js']) {
-  APP_PATCHES[`dsh/node_modules/@deepseek-ai/${file}`] = [ENGINE_REQUEST, ENGINE_TARGET];
+  APP_PATCHES[`dsh/node_modules/@deepseek-ai/${file}`] = [];
 }
 
 // Electron's archive fs returns null for a missing path, which the kit reads as "installed".
@@ -86,6 +86,19 @@ const ENGINE_PROBE = ['{ throwIfNoEntry: false }) !== void 0)', '{ throwIfNoEntr
 for (const file of ['libreoffice-kit/lib/index.js', 'libreoffice-kit/lib/cli.js']) {
   APP_PATCHES[`dsh/node_modules/@deepseek-ai/${file}`] = [ENGINE_PROBE];
 }
+
+const OFFICE_KIT_FILE = 'dsh/node_modules/@deepseek-ai/dsh-office-kit/lib/index.js';
+const OFFICE_KIT_PATCHES = {
+  [OFFICE_KIT_FILE]: [
+    ENGINE_PROBE,
+    ['return name === "@deepseek-ai/libreoffice-kit-wasm" ? manifest : unpackedPath(manifest);',
+      'return unpackedPath(manifest);'],
+  ],
+};
+const LEGACY_OFFICE_PATCHES = {
+  'dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js': [ENGINE_REQUEST, ENGINE_TARGET],
+  'dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js': [ENGINE_REQUEST, ENGINE_TARGET],
+};
 
 // Landlock is Linux-only, so upstream never had to run this launcher from a packaged app:
 // a binary inside app.asar cannot be spawned, its unpacked copy can.
@@ -108,7 +121,7 @@ APP_PATCHES['lib/main.js'].push(['child.stdout?.pipe(process.stdout);', `let std
 APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-sandbox-local/lib/index.js'] = [
   ['linux: ["bwrap", "landlock"],', 'linux: ["landlock", "bwrap"],', OPTIONAL],
   // Shared memory, terminals and graphics live in /dev. Chrome sets up its own sandbox through /proc.
-  ['const readWrite = ["/dev/null"];\n\tif (policy.mode === "workspace-write") readWrite.push("/tmp", policy.workspaceRoot);',
+  [/const readWrite = \["\/dev\/null"\];\s*if \(policy\.mode === "workspace-write"\) readWrite\.push\("\/tmp", (?:\.\.\.workspaceWritableRoots\(policy\)|policy\.workspaceRoot)\);/u,
     `const readWrite = ["/dev", "/proc", ...writableRoots(policy).filter((root) => existsSync(root))];
 	const runtime = \`/run/user/\${process.getuid()}\`;
 	if (policy.mode === "workspace-write" && existsSync(runtime)) readWrite.push(runtime);`, OPTIONAL],
@@ -207,6 +220,7 @@ function applyTo(root, table, skipped, allPatches) {
 
 export function patchApp(appRoot, portInfo, allPatches = false) {
   applyTo(appRoot, APP_PATCHES, portInfo.skippedPatches, allPatches);
+  applyTo(appRoot, existsSync(join(appRoot, OFFICE_KIT_FILE)) ? OFFICE_KIT_PATCHES : LEGACY_OFFICE_PATCHES, portInfo.skippedPatches, allPatches);
   const manifestPath = join(appRoot, 'package.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   // macOS reads these names from Info.plist. On Linux they decide the app name,
