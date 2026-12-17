@@ -104,6 +104,8 @@ async function refused(run) {
 const staging = join(root, 'staging');
 const leftovers = () => (existsSync(staging) ? readdirSync(staging).filter((name) => name.endsWith('.partial')).length : 0);
 
+check('updater exposes getUpdateInfoAndProvider for upstream DesktopUpdateCoordinator', typeof updater.getUpdateInfoAndProvider === 'function');
+
 for (const version of ['v2.0.0', ' 2.0.0', '=2.0.0', '2.0', '../../2.0.0']) {
   feed = release(version);
   check(`feed version ${JSON.stringify(version)} is refused`, await refused(() => updater.checkForUpdates()));

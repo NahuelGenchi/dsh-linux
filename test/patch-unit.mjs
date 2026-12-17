@@ -121,6 +121,36 @@ const officeKitSample = 'if (lstatSync(join(directory, name), { throwIfNoEntry: 
 result = attempt(officeKitSample, officeKitPatches);
 check('the dsh-office-kit patches rewrite probe and unpackedPath', result.text?.includes('!= null)') && result.text?.includes('return unpackedPath(manifest);') && !result.text?.includes('? manifest') && result.error === undefined, result.error ?? '');
 
+result = attempt('already("linux");', [['already("darwin");', 'already("linux");', undefined, /already\("linux"\)/u]]);
+check('a satisfied required patch passes without editing', result.text === 'already("linux");' && result.error === undefined, result.error ?? '');
+
+result = attempt('still("win32");', [['already("darwin");', 'already("linux");', undefined, /already\("linux"\)/u]]);
+check('an unsatisfied required patch still fails', result.error?.includes('not found'), result.error ?? '');
+
+const policyPatch = APP_PATCHES['lib/main.js'].filter(([find]) => String(find.source ?? find).includes('desktop policy'));
+const policyRc3 = 'if (process.platform !== "win32" && process.platform !== "darwin" && process.platform !== "linux" || process.arch !== "x64" && process.arch !== "arm64") throw new Error("desktop policy: unsupported platform");';
+result = attempt(policyRc3, policyPatch);
+check('the desktop policy patch accepts 0.3.0-rc.3 already-linux code', result.text === policyRc3 && result.error === undefined, result.error ?? '');
+
+const launcherPatch = APP_PATCHES['dsh/node_modules/@deepseek-ai/node-addon-system/lib/index.js'];
+const launcherRc3 = 'export function launcherPath() { return executable.replace(/\\.asar(?=[\\\\/])/u, ".asar.unpacked"); }';
+result = attempt(launcherRc3, launcherPatch);
+check('the launcherPath patch accepts 0.3.0-rc.3 already-unpacked code', result.text === launcherRc3 && result.error === undefined, result.error ?? '');
+
+const mainSigusr1 = APP_PATCHES['lib/main.js'].filter(([, replace]) => String(replace).includes('--disable-sigusr1'));
+const mainRc3 = 'if (process.execArgv.includes("--expose-internals")) {}\nconst child = spawn(this.node, [\n\t"--expose-internals",\n\t...inspectPort === void 0 ? [] : [],\n]);';
+result = attempt(mainRc3, mainSigusr1);
+check('the main inspectPort patch fits 0.3.0-rc.3', result.text?.includes('"--disable-sigusr1"') && result.error === undefined, result.error ?? '');
+
+const hostSigusr1 = APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js'].filter(([, replace]) => String(replace).includes('--disable-sigusr1'));
+const hostRc3 = 'packageManager: { command: process.execPath, args: ["--expose-internals", pnpm], env: {} }';
+result = attempt(hostRc3, hostSigusr1);
+check('the desktop-host pnpm patch fits 0.3.0-rc.3', result.text?.includes('"--disable-sigusr1"') && result.error === undefined, result.error ?? '');
+
+const dshRc3 = 'case "$(uname -s)" in\n  Linux) executable="$resources/../deepseek-harness" ;;\nesac\nELECTRON_RUN_AS_NODE=1 exec "$executable" --expose-internals "$resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js" "$@"';
+result = attempt(dshRc3, RUNTIME_PATCHES['cli/bin/dsh']);
+check('the cli/bin/dsh patch fits 0.3.0-rc.3', result.text?.includes('exec "$executable" --disable-sigusr1 --expose-internals') && result.error === undefined, result.error ?? '');
+
 rmSync(scratchDir, { recursive: true, force: true });
 console.log(failures === 0 ? 'all pass' : `${failures} failed`);
 process.exit(failures === 0 ? 0 : 1);

@@ -17,7 +17,9 @@ const APP_PATCHES = {
       'const autoUpdater = process.platform === "linux" ? (await import("./linux-updater.js")).linuxAutoUpdater : electronUpdater.autoUpdater;'],
     // The mandatory update policy keeps working: Linux follows the same releases as macOS.
     ['if (!["win32", "darwin"].includes(process.platform) || !["x64", "arm64"].includes(process.arch)) throw new Error("desktop policy: unsupported platform");',
-      'if (!["win32", "darwin", "linux"].includes(process.platform) || !["x64", "arm64"].includes(process.arch)) throw new Error("desktop policy: unsupported platform");'],
+      'if (!["win32", "darwin", "linux"].includes(process.platform) || !["x64", "arm64"].includes(process.arch)) throw new Error("desktop policy: unsupported platform");',
+      undefined,
+      /process\.platform[^;\n]*"linux"[^;\n]*throw new Error\("desktop policy: unsupported platform"\)/u],
     // Main window: the frameless title bar with the in-page menu, as on Windows.
     [/\.\.\.process\.platform === "win32" && primary \? \{(\s*(?:backgroundColor: [^,]+,\s*)?titleBarStyle: "hidden",)/u,
       `...(${TITLEBAR}) && primary ? {$1`, OPTIONAL],
@@ -104,7 +106,9 @@ const LEGACY_OFFICE_PATCHES = {
 // a binary inside app.asar cannot be spawned, its unpacked copy can.
 APP_PATCHES['dsh/node_modules/@deepseek-ai/node-addon-system/lib/index.js'] = [
   ["return join(dirname(resolvePackageJson(`${platformPackage}/package.json`)), 'bin', LAUNCHER_BIN);",
-    "return join(dirname(resolvePackageJson(`${platformPackage}/package.json`)), 'bin', LAUNCHER_BIN).replace(/\\.asar([/\\\\])/u, '.asar.unpacked$1');"],
+    "return join(dirname(resolvePackageJson(`${platformPackage}/package.json`)), 'bin', LAUNCHER_BIN).replace(/\\.asar([/\\\\])/u, '.asar.unpacked$1');",
+    undefined,
+    /export function launcherPath[\s\S]*?\.asar\.unpacked/u],
 ];
 
 // Keeps the local web token out of what the app passes on to its own output. The app gets the URL
@@ -135,18 +139,18 @@ APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-sandbox-local/lib/index.js'] = [
 
 // Every run-as-Node launch that stays outside the sandbox passes this flag.
 const NO_DEBUG_SIGNAL = '--disable-sigusr1';
-APP_PATCHES['lib/main.js'].push(['"--expose-internals",\n\t\t\t...this.inspectPort', `"--expose-internals",\n\t\t\t"${NO_DEBUG_SIGNAL}",\n\t\t\t...this.inspectPort`]);
-APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js'].push(['args: ["--expose-internals", process.argv[5]],', `args: ["--expose-internals", "${NO_DEBUG_SIGNAL}", process.argv[5]],`]);
-APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'].push(['args: ["--expose-internals", join(supportDir,', `args: ["--expose-internals", "${NO_DEBUG_SIGNAL}", join(supportDir,`]);
+APP_PATCHES['lib/main.js'].push([/(\[\s*"--expose-internals",)/u, `$1\n\t\t\t"${NO_DEBUG_SIGNAL}",`, undefined, /--disable-sigusr1/u]);
+APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js'].push([/args:\s*\[\s*"--expose-internals",/u, `args: ["--expose-internals", "${NO_DEBUG_SIGNAL}",`, undefined, /--disable-sigusr1/u]);
+APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'].push([/args:\s*\[\s*"--expose-internals",/u, `args: ["--expose-internals", "${NO_DEBUG_SIGNAL}",`, undefined, /--disable-sigusr1/u]);
 APP_PATCHES['dsh/node_modules/@deepseek-ai/dsh-experimental-speech-to-text-sensevoice/lib/index.js'] = [
-  ['process.execPath,\n\t\t\t\t\t...runtime.worker.endsWith(".ts")', `process.execPath,\n\t\t\t\t\t"${NO_DEBUG_SIGNAL}",\n\t\t\t\t\t...runtime.worker.endsWith(".ts")`],
+  ['process.execPath,\n\t\t\t\t\t...runtime.worker.endsWith(".ts")', `process.execPath,\n\t\t\t\t\t"${NO_DEBUG_SIGNAL}",\n\t\t\t\t\t...runtime.worker.endsWith(".ts")`, undefined, /--disable-sigusr1/u],
 ];
 
 /** Patches relative to resources/runtime. */
 const RUNTIME_PATCHES = {
   'cli/bin/dsh': [
-    ['"$resources/../MacOS/DeepSeek Harness"', '"$resources/../deepseek-harness"'],
-    ['"$resources/../deepseek-harness" --expose-internals', `"$resources/../deepseek-harness" ${NO_DEBUG_SIGNAL} --expose-internals`],
+    ['"$resources/../MacOS/DeepSeek Harness"', '"$resources/../deepseek-harness"', undefined, /"\$resources\/\.\.\/deepseek-harness"/u],
+    [/(exec\s+"[^"]+"\s+)(--expose-internals\b)/u, `$1${NO_DEBUG_SIGNAL} $2`, undefined, /--disable-sigusr1/u],
   ],
   'cli/command-manager.js': [
     ['} else throw new CommandInstallationError("EUNSUPPORTED", "Command installation is supported on macOS and Windows.");',
@@ -203,7 +207,10 @@ function applyTo(root, table, skipped, allPatches) {
   for (const [file, patches] of Object.entries(table)) {
     const path = join(root, file);
     let text = existsSync(path) ? readFileSync(path, 'utf8') : undefined;
-    for (const [find, replace, kind] of patches) {
+    for (const [find, replace, kind, satisfied] of patches) {
+      if (text !== undefined && satisfied !== undefined && (typeof satisfied === 'function' ? satisfied(text) : satisfied.test(text))) {
+        continue;
+      }
       const result = text === undefined ? { problem: 'the file is gone' } : applyOne(text, find, replace);
       if (result.problem === undefined) {
         text = result.text;

@@ -117,6 +117,9 @@ class LinuxAutoUpdater extends EventEmitter {
 		});
 	}
 
+	/** Upstream's DesktopUpdateCoordinator binds this method on electronUpdater.autoUpdater. */
+	getUpdateInfoAndProvider() {}
+
 	async checkForUpdates() {
 		try {
 			const result = await this.readFeed();
